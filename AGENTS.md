@@ -6,4 +6,4 @@
 - Preserve MIT/ISC notices and ODbL attribution. Keep OSM-derived data identified separately. This project has no audio.
 - Source builders are under `scripts/`; the generated atlas is `public/data/atlas.json.gz`. Rebuild rather than hand-editing generated geometry. Review source changes and hashes before refreshing the snapshot.
 - Run `npm test`, `python3 scripts/check_snapshot.py` and `npm run build` for relevant changes. Run `npm run test:e2e` for UI/navigation changes. Preserve terrain's pixel-center bounds and `adjustAspectRatio=false` regression checks.
-- Repository visibility stays private until the owner changes it. Do not configure a public deployment implicitly.
+- The owner authorized a public repository and deployment at https://vyahhi.github.io/open-arlington/. Publish compiled output to the `open-arlington/` subfolder of `vyahhi/vyahhi.github.io`; keep raw sources ignored.

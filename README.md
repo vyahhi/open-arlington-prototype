@@ -2,7 +2,9 @@
 
 A source-linked 3D atlas of **Arlington, Massachusetts**. Explore townwide building masses, parcels, terrain, streets, paths, water and lidar canopy; search an address, inspect its record, or walk nearby.
 
-This is the first private research preview. It is independent of the Town of Arlington, MassGIS and USGS. Source dates differ; heights are approximate lidar estimates, not survey measurements.
+This is the first public research preview. It is independent of the Town of Arlington, MassGIS and USGS. Source dates differ; heights are approximate lidar estimates, not survey measurements.
+
+**Live site: [vyahhi.github.io/open-arlington/](https://vyahhi.github.io/open-arlington/)**
 
 ![Open Arlington atlas](docs/screenshots/atlas.png)
 
@@ -70,3 +72,9 @@ The native parcel package contains additional public assessor columns. The build
 - Inspired by [Open Cambridge](https://github.com/burhanazeem/open-cambridge) and [OpenMedford](https://github.com/natea/OpenMedford). The local-coordinate polygon/ring helper is adapted from OpenMedford's MIT-licensed atlas code; this repository does not carry their city datasets, media or full application history.
 
 Original code is MIT licensed. Dependencies and adapted code retain their notices in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [the shipped license file](public/THIRD_PARTY_LICENSES.txt). Data keep their own terms. A 3D mass, procedural window, road width or illustrated crown is not evidence of that exact feature on the ground.
+
+## GitHub Pages deployment
+
+The public source repository is `vyahhi/open-arlington`. The live site is the compiled `dist/` output copied into `open-arlington/` in `vyahhi/vyahhi.github.io`, which publishes from `main` at the repository root. The personal homepage links to this subpage and to TIM.
+
+Run the checks and `npm run build`, replace only the `open-arlington/` deployment folder with the resulting `dist/` contents, and commit/push the Pages repository. Include the data snapshot and third-party license file; do not copy raw sources or development dependencies. Relative asset and manifest links keep the app usable under its subfolder.
