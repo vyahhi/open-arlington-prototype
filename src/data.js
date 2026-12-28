@@ -98,6 +98,7 @@ export function encodeView({
   place,
   building,
   parcel,
+  tree,
 }) {
   const p = new URLSearchParams();
   p.set("x", x.toFixed(1));
@@ -110,6 +111,7 @@ export function encodeView({
   if (place) p.set("place", place);
   if (building) p.set("building", building);
   if (parcel) p.set("parcel", parcel);
+  if (tree) p.set("tree", tree);
   return "#" + p.toString();
 }
 
@@ -130,6 +132,7 @@ export function decodeView(hash) {
     place: p.get("place"),
     building: p.get("building"),
     parcel: p.get("parcel"),
+    tree: p.get("tree"),
   };
 }
 

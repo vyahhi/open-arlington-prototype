@@ -1,17 +1,23 @@
 {
   "kind": "internal consistency and cross-endpoint terrain registration; not independent roof validation",
-  "height_records": 13491,
-  "all_structures": 15186,
-  "coverage_percent": 88.8384037929672,
-  "structures_at_least_650sqft": 12270,
-  "coverage_at_least_650sqft_percent": 99.57620211898941,
-  "ground_vs_smoothed_dem_median_signed_ft": 0.03496767241423626,
-  "ground_vs_smoothed_dem_median_absolute_ft": 0.42731487508868327,
-  "ground_vs_smoothed_dem_p95_absolute_ft": 2.502269548493601,
+  "height_records": 17671,
+  "all_structures": 18380,
+  "coverage_percent": 96.14254624591948,
+  "structures_at_least_650sqft": 12293,
+  "coverage_at_least_650sqft_percent": 99.6827462783698,
+  "ground_vs_smoothed_dem_median_signed_ft": 0.03132419338439263,
+  "ground_vs_smoothed_dem_median_absolute_ft": 0.4621075417051692,
+  "ground_vs_smoothed_dem_p95_absolute_ft": 2.6270471976267515,
   "terrain_reference_points": 24,
   "terrain_reference_median_abs_ft": 0.3911968444202554,
   "terrain_reference_max_abs_ft": 3.7108170473793036,
-  "canopy_peaks": 18555,
+  "canopy_peaks": 13787,
+  "town_public_shade_trees": 10927,
+  "town_outline_additions": 3194,
+  "height_sources": {
+    "usgs-lidar-2021": 13491,
+    "arlington-elevation-difference": 4180
+  },
   "lidar_fitted_simple_gables": 1004,
   "independent_field_or_plan_roof_validation": false
 }

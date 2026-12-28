@@ -21,11 +21,12 @@ Open the local URL printed by Vite (usually <http://127.0.0.1:5173>). Build a st
 
 ## Included
 
-- 15,186 MassGIS structure outlines and 12,592 native parcel polygons.
+- 18,380 structure outlines: the original 15,186 MassGIS outlines plus 3,194 additional Arlington GIS outlines; 12,592 native parcel polygons.
 - 15,655 searchable site addresses from FY2026 assessor data; no owner or mailing information.
-- 13,491 approximate roof-height estimates from 2021 USGS lidar. The remaining structures stay flat outlines. Coverage is 99.58% for outlines at least 650 sq ft; 88.84% across all structures including small outbuildings.
+- 17,671 supported height estimates: 13,491 from 2021 USGS lidar and 4,180 town elevation differences. Town data fills 986 existing height gaps and supplies heights for the 3,194 added outlines. Coverage is 96.14% overall and 99.68% for outlines at least 650 sq ft. The remaining structures stay flat outlines.
 - 1,004 simple gable profiles fitted to the existing roof returns, with point-support and held-out residual checks. Complex and unsupported roofs keep simplified masses; the height estimates are unchanged.
-- Real terrain, OpenStreetMap streets/paths/park and water multipolygons, and 18,555 lidar canopy peaks. Canopy peaks are not an inventory of individual trees.
+- 10,927 public shade trees at town inventory positions, with recorded species, heights and trunk diameters, selectable source cards and share links. Stumps, vacant sites and records with removal dates are excluded.
+- Real terrain, OpenStreetMap streets/paths/park and water multipolygons, and 13,787 background lidar canopy peaks. Of the original 18,555 peaks, 4,768 within 28 ft of an inventory tree are suppressed to reduce double-counting. Anonymous peaks are not individual tree records.
 - Atlas orbit/pan/zoom, a 2D view, keyboard and on-screen walking controls, record inspection, height/year colors, layer switches, and links that restore the selected record and viewpoint.
 - An immersive Walk with sun shadows, a procedural sky, textured asphalt and paving, nearby facade trim/glazing/doors, illustrative sidewalk sections and parked cars, and canopy detail that varies with distance. These finishes are illustration, not photographs or a facade survey.
 - No audio, account system, analytics, paid tiles or external runtime services.
@@ -57,6 +58,7 @@ The raw source cache is ignored by Git. Reproduction uses Python 3.13 and approx
 uv venv --python python3.13 .venv
 uv pip install --python .venv/bin/python -r requirements.txt
 .venv/bin/python scripts/fetch_sources.py
+.venv/bin/python scripts/fetch_town.py
 .venv/bin/python scripts/measure_heights.py
 .venv/bin/python scripts/derive_roofs.py
 .venv/bin/python scripts/derive_canopy.py
@@ -64,12 +66,13 @@ uv pip install --python .venv/bin/python -r requirements.txt
 .venv/bin/python scripts/check_snapshot.py
 ```
 
-The point reader selects the USGS `MA_CentralEastern_1_2021` EPT cloud through depth 10, including every ancestor level. This is a sampled cloud, not full-density LAS processing. The build never imports Arlington's municipal building-height or tree layers, whose redistribution terms were not confirmed in the earlier audit.
+The point reader selects the USGS `MA_CentralEastern_1_2021` EPT cloud through depth 10, including every ancestor level. This is a sampled cloud, not full-density LAS processing. Arlington's public municipal building and tree layers are now included. Town height is normalized as `TopHeight − BaseElev`, interpreted as feet; raw elevations, matching support and source dates are retained. Existing LiDAR heights and original MassGIS identities are preserved. See [municipal integration results](public/data/town-validation.json).
 
 The native parcel package contains additional public assessor columns. The build reads only an explicit attribute allowlist; raw archives must remain under ignored `sources/`. Do not commit that directory.
 
 ## Sources, licenses and credits
 
+- Town of Arlington GIS: [building structures](https://www.arcgis.com/home/item.html?id=1268850555014b0894b4864452029376) and [public shade trees](https://www.arcgis.com/home/item.html?id=dc385c1084d1432ebc792ffcb20bcfa4). Public feature-layer snapshots are credited separately from the code. Source metadata and edit dates are preserved; blank license fields are not relabelled as MIT or CC0.
 - [MassGIS Building Structures](https://www.mass.gov/info-details/massgis-data-building-structures-2-d), [native Level 3 parcels](https://www.mass.gov/info-details/massgis-data-property-tax-parcels), and [municipal boundary](https://www.mass.gov/info-details/massgis-data-municipalities). Credit: MassGIS (Bureau of Geographic Information), Commonwealth of Massachusetts EOTSS. [Redistribution policy](https://www.mass.gov/info-details/learn-about-massgis-data).
 - [USGS 3DEP](https://www.mass.gov/info-details/massgis-data-lidar-terrain-data): spring 2021 Central/Eastern Massachusetts lidar and terrain, NAVD88. USGS-produced data are public domain. Project/source details remain in the manifest.
 - [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL 1.0. OSM-derived layers remain a separate object in the snapshot and retain attribution and license. No OSM tile servers are used.

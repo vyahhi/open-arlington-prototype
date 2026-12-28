@@ -12,4 +12,4 @@ Local review covered Arlington Center, East Arlington, Arlington Heights and a f
 
 A short moving-camera check in hardware-accelerated Chrome on an Apple M4 Max / ANGLE Metal measured a 16.7 ms median and 16.8 ms p95 frame interval, near the 60 Hz display limit. This is one local desktop measurement, not a phone performance claim. The default headless browser used SwiftShader software rendering and was substantially slower; it is used for functional tests, not hardware performance claims.
 
-Facades, materials, sidewalk geometry, cars and individual canopy shapes remain illustrations. No photographic street imagery, municipal inventory with unconfirmed reuse terms, or new external runtime service was added.
+Facades, materials, sidewalk geometry, cars and individual canopy shapes remain illustrations. The subsequent municipal-data integration adds town inventory trees and building-height coverage; see `data-and-methods.md`. No photographic street imagery or new external runtime service was added.

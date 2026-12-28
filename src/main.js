@@ -65,7 +65,9 @@ function fillPlaces() {
     [buildings, "mapped structures"],
     [parcels, "native parcel polygons"],
     [addresses, "searchable addresses"],
-    [heights, "lidar height estimates"],
+    [heights, "supported height estimates"],
+    [data.meta.counts.public_trees, "public shade trees"],
+    [data.meta.counts.town_buildings_added, "added town outlines"],
   ]
     .map(([n, l]) => `<div><strong>${feet(n)}</strong><span>${l}</span></div>`)
     .join("");
@@ -79,6 +81,10 @@ function closeInspector() {
 $("close-inspector").addEventListener("click", closeInspector);
 
 function selectRecord(kind, index, { fly = false } = {}) {
+  if (kind === "tree") {
+    selectTree(index, { fly });
+    return;
+  }
   selected = { kind, index };
   const record =
     kind === "building" ? data.buildings[index] : data.parcels[index];
@@ -93,7 +99,7 @@ function selectRecord(kind, index, { fly = false } = {}) {
     (kind === "building" ? "Mapped structure" : "Mapped parcel");
   $("record-subtitle").textContent =
     kind === "building"
-      ? `MassGIS structure ${record.id} · ${data.meta.snapshot}`
+      ? `${record.source === "arlington" ? "Arlington GIS" : "MassGIS"} structure ${record.id} · ${data.meta.snapshot}`
       : `Parcel ${record.id} · FY2026 assessor records`;
   let details, note;
   if (kind === "building") {
@@ -107,17 +113,42 @@ function selectRecord(kind, index, { fly = false } = {}) {
       ["Outline imagery", record.imagery_date],
       ["Mapped roof area", feet(record.area_sqft) + " sq ft"],
       ["Recorded year built", parcel?.years?.join(", ") || "Not recorded"],
-      ["Height source", "USGS lidar · 2021"],
-      ["Roof model", record.roof ? "LiDAR-fitted gable" : "Simplified mass"],
       [
-        "Roof / ground points",
-        feet(record.roof_points) + " / " + feet(record.ground_points),
+        "Height source",
+        record.height_source === "arlington-elevation-difference"
+          ? "Arlington GIS · elevation difference"
+          : record.height_ft === null
+            ? "Not available"
+            : "USGS lidar · 2021",
       ],
+      ["Roof model", record.roof ? "LiDAR-fitted gable" : "Simplified mass"],
+      ...(record.height_source === "usgs-lidar-2021"
+        ? [
+            [
+              "Roof / ground points",
+              feet(record.roof_points) + " / " + feet(record.ground_points),
+            ],
+          ]
+        : []),
+      ...(record.town
+        ? [
+            [
+              "Town building ID",
+              record.town.building_id ?? record.town.object_id,
+            ],
+            [
+              "Town height",
+              record.town.height_ft === null
+                ? "Not available"
+                : feet(record.town.height_ft, 1) + " ft",
+            ],
+          ]
+        : []),
     ];
     note =
       record.height_ft === null
-        ? "Insufficient or conflicting lidar data. This structure is drawn as a flat outline; no height is invented."
-        : `Approximate class-6 roof p99 minus class-2 ground-ring median. ${record.roof ? `Simple gable fitted to 2021 roof returns; held-out p90 residual ${feet(record.roof.held_out_p90_ft, 1)} ft against the same LiDAR acquisition, not independent accuracy.` : "Flat roof shape is illustrative."} Facades are illustrative. The ground surface is smoothed for display; this is not a survey.`;
+        ? "Insufficient or conflicting height data. This structure is drawn as a flat outline; no height is invented."
+        : `${record.height_source === "arlington-elevation-difference" ? "Town TopHeight minus BaseElev, interpreted as feet. The raw top value is an elevation, not an extrusion height." : "Approximate class-6 roof p99 minus class-2 ground-ring median."} ${record.roof ? `Simple gable fitted to 2021 roof returns; held-out p90 residual ${feet(record.roof.held_out_p90_ft, 1)} ft against the same LiDAR acquisition, not independent accuracy.` : "Flat roof shape is illustrative."} Facades are illustrative. The ground surface is smoothed for display; this is not a survey.`;
     if (record.overlaps.length > 1)
       note += " This outline overlaps more than one parcel.";
   } else {
@@ -136,10 +167,61 @@ function selectRecord(kind, index, { fly = false } = {}) {
     `<dl>${details.map(([key, value]) => `<div><dt>${esc(key)}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl><p class="record-note">${esc(note)}</p>`;
   const source =
     kind === "building"
-      ? "https://www.mass.gov/info-details/massgis-data-building-structures-2-d"
+      ? record.source === "arlington"
+        ? "https://www.arcgis.com/home/item.html?id=1268850555014b0894b4864452029376"
+        : "https://www.mass.gov/info-details/massgis-data-building-structures-2-d"
       : "https://www.mass.gov/info-details/massgis-data-property-tax-parcels";
   $("record-actions").innerHTML =
     `<button id="walk-here">Walk nearby ↗</button><a href="${source}" target="_blank" rel="noreferrer">Source & method ↗</a><button id="copy-record">Copy link</button>`;
+  $("walk-here").addEventListener("click", () => {
+    scene?.goTo(...record.xy, 600, true);
+    setMode("walk");
+    $("inspector").hidden = true;
+  });
+  $("copy-record").addEventListener("click", shareView);
+  $("inspector").hidden = false;
+  $("sidebar").classList.remove("open");
+  if (fly) scene?.goTo(...record.xy, 700);
+}
+
+function selectTree(index, { fly = false } = {}) {
+  const record = data.trees[index];
+  if (!record) return;
+  selected = { kind: "tree", index };
+  scene?.select("tree", index);
+  $("record-type").textContent = "PUBLIC SHADE TREE";
+  $("record-title").textContent =
+    record.common_name ||
+    [record.genus, record.species].filter(Boolean).join(" ") ||
+    "Recorded tree";
+  $("record-subtitle").textContent =
+    `Arlington GIS · ${record.asset_id || record.id}`;
+  const details = [
+    [
+      "Scientific name",
+      [record.genus, record.species].filter(Boolean).join(" ") ||
+        "Not recorded",
+    ],
+    [
+      "Recorded height",
+      record.height_ft === null
+        ? "Not recorded"
+        : feet(record.height_ft, 1) + " ft",
+    ],
+    [
+      "Trunk diameter",
+      record.dbh_inches === null
+        ? "Not recorded"
+        : feet(record.dbh_inches, 1) + " in",
+    ],
+    ["Inventory status", record.status],
+    ["Location type", record.location_type || "Not recorded"],
+    ["Record edited", record.edited?.slice(0, 10) || "Not recorded"],
+  ];
+  $("record-details").innerHTML =
+    `<dl>${details.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl><p class="record-note">Town inventory location and attributes. Only Planted records without a removal date are shown. Crown shape is illustrative.${record.height_ft === null ? " No height is recorded; a 24 ft display size is used." : ""} An inventory record does not verify current tree survival.</p>`;
+  $("record-actions").innerHTML =
+    '<button id="walk-here">Walk nearby ↗</button><a href="https://www.arcgis.com/home/item.html?id=dc385c1084d1432ebc792ffcb20bcfa4" target="_blank" rel="noreferrer">Town tree source ↗</a><button id="copy-record">Copy link</button>';
   $("walk-here").addEventListener("click", () => {
     scene?.goTo(...record.xy, 600, true);
     setMode("walk");
@@ -235,7 +317,14 @@ for (const button of document.querySelectorAll("[data-move]")) {
       scene?.keys.delete(button.dataset.move),
     );
 }
-for (const layer of ["buildings", "parcels", "streets", "parks", "canopy"])
+for (const layer of [
+  "buildings",
+  "parcels",
+  "streets",
+  "parks",
+  "canopy",
+  "trees",
+])
   $("layer-" + layer)?.addEventListener("change", (event) => {
     if (scene?.layers[layer])
       scene.layers[layer].visible = event.target.checked;
@@ -321,10 +410,13 @@ async function shareView() {
   if (!scene) return;
   const view = { ...scene.view(), place: activePlace };
   if (selected)
-    view[selected.kind] =
+    view[selected.kind] = (
       selected.kind === "building"
-        ? data.buildings[selected.index].id
-        : data.parcels[selected.index].id;
+        ? data.buildings
+        : selected.kind === "tree"
+          ? data.trees
+          : data.parcels
+    )[selected.index].id;
   const hash = encodeView(view);
   history.replaceState(null, "", hash);
   try {
@@ -360,9 +452,14 @@ function restoreView() {
       scene.walkPosition = { x: view.x, north: view.north };
     if (view.yaw !== null) scene.yaw = view.yaw;
   }
-  for (const kind of ["building", "parcel"])
+  for (const kind of ["building", "parcel", "tree"])
     if (view[kind]) {
-      const records = kind === "building" ? data.buildings : data.parcels,
+      const records =
+          kind === "building"
+            ? data.buildings
+            : kind === "tree"
+              ? data.trees
+              : data.parcels,
         index = records.findIndex((r) => r.id === view[kind]);
       if (index >= 0) selectRecord(kind, index);
     }

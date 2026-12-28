@@ -200,6 +200,9 @@ def main():
                           "height_status": height.get("status", "not_measured"),
                           **({"roof": roofs[str(record["STRUCT_ID"])]} if str(record["STRUCT_ID"]) in roofs else {})})
     print("Fetching pinned terrain and processing OSM", flush=True)
+    from town_data import merge_buildings, build_trees
+    buildings, town_building_report = merge_buildings(buildings,
+        [g for a, g in zip(attrs, bgeom) if int(a['TOWN_ID']) == 10], geoms)
     ground = terrain(boundary)
     layers = osm_layers(boundary)
     ll_to_grid = Transformer.from_crs(4326, 2249, always_xy=True)
@@ -216,7 +219,7 @@ def main():
     sources = []
     for sidecar in sorted(SOURCES.rglob("*.source.json")):
         source_path = str(sidecar.relative_to(SOURCES)).removesuffix(".source.json")
-        if not (source_path.startswith("ept/") or source_path in {
+        if not (source_path.startswith(("ept/", "town/")) or source_path in {
             "structures.zip", "parcels.zip", "boundary.zip", "osm.json", "osm-relations.json", "terrain-georef.bsq", "tnm-products.json"}):
             continue
         entry = json.loads(sidecar.read_text())
@@ -225,8 +228,11 @@ def main():
     with_height = sum(b["height_ft"] is not None for b in buildings)
     canopy_path = PUBLIC / "canopy.json"
     canopy = json.loads(canopy_path.read_text()) if canopy_path.exists() else {"samples": []}
+    town_trees, canopy, town_tree_report = build_trees(canopy)
+    (PUBLIC/'town-validation.json').write_text(json.dumps({'buildings': town_building_report, 'trees': town_tree_report}, indent=2)+'\n')
+    (PUBLIC/'town-trees.json').write_text(json.dumps(town_trees, separators=(',', ':'))+'\n')
     derived = []
-    for name in ["heights.json", "canopy.json", "roofs.json", "height-validation.json", "roof-validation.json"]:
+    for name in ["heights.json", "canopy.json", "roofs.json", "height-validation.json", "roof-validation.json", "town-validation.json", "town-trees.json"]:
         path = PUBLIC / name
         if path.exists():
             raw = path.read_bytes()
@@ -235,13 +241,15 @@ def main():
             "origin": list(ORIGIN), "crs": "EPSG:2249", "unit": "US survey foot", "fiscal_year": 2026,
             "counts": {"buildings": len(buildings), "parcels": len(parcels), "addresses": len(search), "heights": with_height,
                        "streets": len(layers["roads"]), "canopy_samples": len(canopy["samples"]),
-                       "fitted_roofs": sum("roof" in b for b in buildings)},
-            "height_method": "2021 USGS lidar: class-6 roof p99 minus median class-2 ground in a 1–5 m ring",
+                       "fitted_roofs": sum("roof" in b for b in buildings), "public_trees": len(town_trees),
+                       "town_buildings_added": town_building_report['town_outlines_added'],
+                       "town_height_records": sum(b['height_source']=='arlington-elevation-difference' for b in buildings)},
+            "height_method": "USGS 2021 LiDAR where supported; Arlington TopHeight minus BaseElev for strong-match gaps and added town outlines",
             "height_limit": "Approximate derived heights; no field survey or local registration correction. Unknown heights are flat outlines.",
-            "credits": ["MassGIS (Bureau of Geographic Information), Commonwealth of Massachusetts EOTSS", "USGS 3DEP", "© OpenStreetMap contributors, ODbL"],
+            "credits": ["Town of Arlington GIS", "MassGIS (Bureau of Geographic Information), Commonwealth of Massachusetts EOTSS", "USGS 3DEP", "© OpenStreetMap contributors, ODbL"],
             "sources": sources, "derived": derived}
     data = {"meta": meta, "boundary": source_boundary, "buildings": buildings, "parcels": parcels,
-            "search": sorted(search), "terrain": ground, "osm": layers, "places": places, "canopy": canopy}
+            "search": sorted(search), "terrain": ground, "osm": layers, "places": places, "canopy": canopy, 'trees': town_trees}
     raw = json.dumps(data, separators=(",", ":"), allow_nan=False).encode()
     (PUBLIC / "atlas.json.gz").write_bytes(gzip.compress(raw, compresslevel=9, mtime=0))
     (PUBLIC / "manifest.json").write_text(json.dumps({**meta, "atlas_sha256": hashlib.sha256((PUBLIC / "atlas.json.gz").read_bytes()).hexdigest(),

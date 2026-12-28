@@ -29,13 +29,27 @@ test("native identities are unique, counts agree, and all address associations e
     data.meta.counts.heights,
   );
 });
-test("derived heights have supporting points; missing heights retain a reason", () => {
+test("heights retain source-specific support; missing heights retain a reason", () => {
   for (const b of data.buildings) {
     if (b.height_ft !== null) {
-      assert.ok(b.height_ft >= 3.28 && b.height_ft <= 262.5);
-      assert.ok(b.roof_points >= 20);
-      assert.ok(b.ground_points >= 10);
-      assert.equal(b.height_status, "estimated");
+      if (b.height_source === "usgs-lidar-2021") {
+        assert.ok(b.height_ft >= 3.28 && b.height_ft <= 262.5);
+        assert.ok(b.roof_points >= 20);
+        assert.ok(b.ground_points >= 10);
+        assert.equal(b.height_status, "estimated");
+      } else {
+        assert.equal(b.height_source, "arlington-elevation-difference");
+        assert.ok(b.height_ft >= 0.1 && b.height_ft <= 300);
+        assert.ok(
+          Math.abs(
+            b.height_ft - (b.town.top_elevation_ft - b.town.base_elevation_ft),
+          ) < 0.011,
+        );
+        if (b.source === "massgis")
+          assert.ok(
+            b.town.town_overlap >= 0.75 && b.town.massgis_overlap >= 0.75,
+          );
+      }
     } else assert.notEqual(b.height_status, "estimated");
     assert.ok(
       b.overlaps.every(
@@ -43,6 +57,54 @@ test("derived heights have supporting points; missing heights retain a reason", 
       ),
     );
   }
+});
+
+test("municipal structures and live-status trees retain provenance and avoid double-counting canopy", () => {
+  assert.equal(
+    data.buildings.filter((b) => b.source === "arlington").length,
+    data.meta.counts.town_buildings_added,
+  );
+  assert.equal(data.trees.length, data.meta.counts.public_trees);
+  assert.equal(new Set(data.trees.map((t) => t.id)).size, data.trees.length);
+  assert.ok(
+    data.trees.every(
+      (t) =>
+        t.status === "Planted" &&
+        t.removed === null &&
+        t.xy.every(Number.isFinite),
+    ),
+  );
+  assert.ok(
+    data.trees.every(
+      (t) => t.height_ft === null || (t.height_ft >= 1 && t.height_ft <= 180),
+    ),
+  );
+  assert.ok(
+    data.trees.every(
+      (t) => t.dbh_inches === null || (t.dbh_inches > 0 && t.dbh_inches <= 120),
+    ),
+  );
+  assert.ok(data.meta.credits.includes("Town of Arlington GIS"));
+  const report = JSON.parse(
+    readFileSync(
+      new URL("../public/data/town-validation.json", import.meta.url),
+    ),
+  );
+  assert.equal(
+    report.trees.source_records -
+      report.trees.excluded.not_planted -
+      report.trees.excluded.planted_with_removal_date,
+    data.trees.length,
+  );
+  assert.equal(
+    report.trees.background_canopy_peaks,
+    data.canopy.samples.length,
+  );
+  assert.equal(
+    report.buildings.existing_missing_heights_filled +
+      report.buildings.town_outlines_added,
+    data.meta.counts.town_height_records,
+  );
 });
 test("public data contains no owner, mailing, sale or contact fields", () => {
   const forbidden =

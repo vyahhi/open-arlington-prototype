@@ -584,6 +584,14 @@ export class ArlingtonScene {
       const h = top - this.ground(x, n);
       return h >= 15 && h <= 150;
     });
+    records.push(
+      ...(this.data.trees ?? []).map((tree, index) => [
+        ...tree.xy,
+        this.ground(...tree.xy) + (tree.height_ft ?? 24),
+        index,
+        tree.dbh_inches,
+      ]),
+    );
     const crownGeometry = (detail) => {
       const lobes = [
         [
@@ -633,21 +641,24 @@ export class ArlingtonScene {
     });
     const tiles = new Map();
     for (const record of records) {
-      const key = `${Math.floor(record[0] / 800)},${Math.floor(record[1] / 800)}`;
+      const key = `${Math.floor(record[0] / 800)},${Math.floor(record[1] / 800)},${record.length > 3 ? "trees" : "canopy"}`;
       if (!tiles.has(key)) tiles.set(key, []);
       tiles.get(key).push(record);
     }
     this.layers.canopy = new THREE.Group();
+    this.layers.trees = new THREE.Group();
+    this.treePickables = [];
     this.canopyTiles = [];
     const object = new THREE.Object3D(),
       color = new THREE.Color();
     for (const [key, samples] of tiles) {
-      const [gx, gn] = key.split(",").map(Number),
+      const [gx, gn] = key.split(",").slice(0, 2).map(Number),
         cx = gx * 800 + 400,
         cn = gn * 800 + 400;
       const cy = this.ground(cx, cn),
         lod = new THREE.LOD();
       lod.position.set(cx, cy, -cn);
+      const inventory = key.endsWith(",trees");
       for (const [geometry, distance] of [
         [high, 0],
         [low, 1050],
@@ -662,10 +673,15 @@ export class ArlingtonScene {
         crowns.castShadow = true;
         crowns.receiveShadow = true;
         trunks.castShadow = true;
-        samples.forEach(([x, n, top], i) => {
+        if (inventory) {
+          for (const mesh of [crowns, trunks])
+            mesh.userData.treeIndices = samples.map((p) => p[3]);
+          this.treePickables.push(crowns, trunks);
+        }
+        samples.forEach(([x, n, top, treeIndex, dbh], i) => {
           const base = this.ground(x, n),
             h = top - base,
-            r = Math.max(7, Math.min(18, h * 0.21));
+            r = Math.max(inventory ? 0.8 : 7, Math.min(22, h * 0.21));
           object.position.set(x - cx, base + h * 0.72 - cy, -n + cn);
           object.rotation.set(0, (x + n) % 6, 0);
           object.scale.set(r, h * 0.29, r);
@@ -678,7 +694,13 @@ export class ArlingtonScene {
           );
           crowns.setColorAt(i, color);
           object.position.y = base + h * 0.29 - cy;
-          object.scale.set(1, h * 0.58, 1);
+          const trunkScale =
+            inventory && dbh
+              ? dbh / 24 / 0.8
+              : inventory
+                ? Math.min(1, h / 40)
+                : 1;
+          object.scale.set(trunkScale, h * 0.58, trunkScale);
           object.updateMatrix();
           trunks.setMatrixAt(i, object.matrix);
         });
@@ -687,10 +709,10 @@ export class ArlingtonScene {
         group.add(crowns, trunks);
         lod.addLevel(group, distance);
       }
-      this.layers.canopy.add(lod);
+      this.layers[inventory ? "trees" : "canopy"].add(lod);
       this.canopyTiles.push({ lod, x: cx, north: cn });
     }
-    this.scene.add(this.layers.canopy);
+    this.scene.add(this.layers.canopy, this.layers.trees);
   }
 
   updateWalkDetail() {
@@ -840,6 +862,36 @@ export class ArlingtonScene {
       this.scene.remove(this.highlight);
       this.highlight.geometry.dispose();
       this.highlight.material.dispose();
+    }
+    if (kind === "tree") {
+      const tree = this.data.trees[index],
+        [x, n] = tree.xy,
+        positions = [],
+        r = Math.max(2, Math.min(18, (tree.height_ft ?? 24) * 0.21));
+      for (let i = 0; i < 48; i++)
+        for (const angle of [
+          (i / 48) * Math.PI * 2,
+          ((i + 1) / 48) * Math.PI * 2,
+        ]) {
+          const xx = x + Math.cos(angle) * r,
+            nn = n + Math.sin(angle) * r;
+          positions.push(xx, this.ground(xx, nn) + 2, -nn);
+        }
+      positions.push(
+        x,
+        this.ground(x, n) + 2,
+        -n,
+        x,
+        this.ground(x, n) + (tree.height_ft ?? 24),
+        -n,
+      );
+      this.highlight = new THREE.LineSegments(
+        this.geometry(positions),
+        new THREE.LineBasicMaterial({ color: "#e4754d", depthTest: false }),
+      );
+      this.highlight.renderOrder = 5;
+      this.scene.add(this.highlight);
+      return;
     }
     const record =
         kind === "building"
@@ -1072,6 +1124,11 @@ export class ArlingtonScene {
     const hit = this.layers.buildings.visible
       ? this.raycaster.intersectObject(this.layers.buildings)[0]
       : null;
+    const tree = this.treeIntersection();
+    if (tree && (!hit || tree.distance < hit.distance)) {
+      this.onSelect("tree", tree.object.userData.treeIndices[tree.instanceId]);
+      return;
+    }
     if (hit) {
       this.onSelect(
         "building",
@@ -1090,6 +1147,18 @@ export class ArlingtonScene {
         pointInPolygons(x, -z, p.rings),
     );
     if (p >= 0) this.onSelect("parcel", p);
+  }
+
+  treeIntersection() {
+    if (!this.layers.trees?.visible) return null;
+    return (
+      this.raycaster.intersectObjects(
+        this.treePickables.filter(
+          (mesh) => mesh.parent.visible && mesh.parent.parent.visible,
+        ),
+        false,
+      )[0] ?? null
+    );
   }
 
   registerEvents() {

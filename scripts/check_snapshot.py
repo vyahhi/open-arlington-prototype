@@ -38,7 +38,16 @@ def main():
     measurements = [b for b in data['buildings'] if b['height_ft'] is not None]
     assert len(measurements)==data['meta']['counts']['heights']
     for b in measurements:
-        assert 3.28<=b['height_ft']<=262.5 and b['roof_points']>=20 and b['ground_points']>=10
+        if b['height_source']=='usgs-lidar-2021':
+            assert 3.28<=b['height_ft']<=262.5 and b['roof_points']>=20 and b['ground_points']>=10
+        else:
+            assert b['height_source']=='arlington-elevation-difference' and .1<=b['height_ft']<=300
+            assert abs(b['height_ft']-(b['town']['top_elevation_ft']-b['town']['base_elevation_ft']))<.011
+            if b['source']=='massgis':
+                assert min(b['town']['town_overlap'],b['town']['massgis_overlap'])>=.75
+    assert len(data['trees'])==data['meta']['counts']['public_trees']
+    assert len({t['id'] for t in data['trees']})==len(data['trees'])
+    assert all(t['status']=='Planted' and t['removed'] is None for t in data['trees'])
     roofs=[b for b in data['buildings'] if 'roof' in b]
     assert len(roofs)==data['meta']['counts'].get('fitted_roofs',0)
     for b in roofs:
@@ -71,6 +80,9 @@ def main():
             'terrain_reference_points':len(errors),'terrain_reference_median_abs_ft':statistics.median(errors),
             'terrain_reference_max_abs_ft':max(errors),
             'canopy_peaks':len(data.get('canopy',{}).get('samples',[])),
+            'town_public_shade_trees':len(data['trees']),
+            'town_outline_additions':data['meta']['counts']['town_buildings_added'],
+            'height_sources':dict(Counter(b['height_source'] for b in measurements)),
             'lidar_fitted_simple_gables':len(roofs),
             'independent_field_or_plan_roof_validation':False}
     (ROOT/'docs/validation.json').write_text(json.dumps(report,indent=2)+'\n')

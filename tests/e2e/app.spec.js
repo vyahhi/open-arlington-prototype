@@ -50,7 +50,12 @@ test("atlas, address search, source inspection, layers and share links", async (
   );
   await page.getByRole("button", { name: "The data" }).click();
   await expect(page.locator("#data-panel")).toBeVisible();
-  await expect(page.locator("#data-stats")).toContainText("13,491");
+  await expect(page.locator("#data-stats")).toContainText(
+    stats.heights.toLocaleString("en-US"),
+  );
+  await expect(page.locator("#data-stats")).toContainText(
+    stats.public_trees.toLocaleString("en-US"),
+  );
   if (testInfo.project.name === "mobile")
     await page.locator("#mobile-close").click();
   await page.screenshot({
@@ -158,6 +163,8 @@ test("walking picks the right building after culling, and detail obeys layer swi
         s.raycaster.setFromCamera({ x, y }, s.camera);
         const hit = s.raycaster.intersectObject(s.layers.buildings)[0];
         if (!hit) continue;
+        const tree = s.treeIntersection();
+        if (tree && tree.distance < hit.distance) continue;
         const id = s.walkTriangleIds[hit.faceIndex],
           vertex = s.walkBuildingIndex.array[hit.faceIndex * 3],
           range = s.buildingRanges[id];
@@ -192,5 +199,77 @@ test("walking picks the right building after culling, and detail obeys layer swi
       openArlington.scene.walkDetail.group.children.every((m) => m.visible),
     ),
   ).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test("town structure heights and picked tree records preserve source, links and independent layers", async ({
+  page,
+}) => {
+  const errors = [];
+  page.on("console", (m) => {
+    if (m.type() === "error") errors.push(m.text());
+  });
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto("/");
+  await page.waitForFunction(() => window.openArlington?.scene?.ready);
+  await page.evaluate(() =>
+    openArlington.selectRecord(
+      "building",
+      openArlington.data.buildings.findIndex((b) => b.source === "arlington"),
+    ),
+  );
+  await expect(page.locator("#record-subtitle")).toContainText(
+    "Arlington GIS structure",
+  );
+  await expect(page.locator("#record-details")).toContainText(
+    "Town TopHeight minus BaseElev",
+  );
+  await page.locator("#close-inspector").click();
+  await page.locator("#walk-mode").click();
+  await page.waitForFunction(
+    () => window.openArlington.scene.walkDetail.stats.windows > 0,
+  );
+  const target = await page.evaluate(() => {
+    const s = openArlington.scene,
+      rect = s.renderer.domElement.getBoundingClientRect();
+    for (const x of [-0.4, 0.4, -0.7, 0.7, 0])
+      for (const y of [0.2, 0.4, 0.6, 0, -0.2]) {
+        s.raycaster.setFromCamera({ x, y }, s.camera);
+        const tree = s.treeIntersection();
+        if (!tree) continue;
+        const building = s.raycaster.intersectObject(s.layers.buildings)[0];
+        if (building && building.distance < tree.distance) continue;
+        const t =
+          s.data.trees[tree.object.userData.treeIndices[tree.instanceId]];
+        return {
+          asset: t.asset_id,
+          id: t.id,
+          x: rect.x + (x * 0.5 + 0.5) * rect.width,
+          y: rect.y + (-y * 0.5 + 0.5) * rect.height,
+        };
+      }
+    return null;
+  });
+  expect(target).not.toBeNull();
+  await page.mouse.click(target.x, target.y);
+  await expect(page.locator("#record-type")).toHaveText("PUBLIC SHADE TREE");
+  await expect(page.locator("#record-subtitle")).toContainText(target.asset);
+  await expect(page.locator("#record-details")).toContainText(
+    "Recorded height",
+  );
+  await page.locator("#copy-record").click();
+  await expect(page).toHaveURL(/tree=/);
+  await page.reload();
+  await page.waitForFunction(() => window.openArlington?.scene?.ready);
+  await expect(page.locator("#record-subtitle")).toContainText(target.asset);
+  await page.locator("#close-inspector").click();
+  await page.locator("#mobile-open").click();
+  await page.locator("#layer-trees").uncheck();
+  expect(
+    await page.evaluate(() => ({
+      trees: openArlington.scene.layers.trees.visible,
+      canopy: openArlington.scene.layers.canopy.visible,
+    })),
+  ).toEqual({ trees: false, canopy: true });
   expect(errors).toEqual([]);
 });
