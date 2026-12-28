@@ -1,0 +1,16 @@
+{
+  "kind": "internal consistency and cross-endpoint terrain registration; not independent roof validation",
+  "height_records": 13491,
+  "all_structures": 15186,
+  "coverage_percent": 88.8384037929672,
+  "structures_at_least_650sqft": 12270,
+  "coverage_at_least_650sqft_percent": 99.57620211898941,
+  "ground_vs_smoothed_dem_median_signed_ft": 0.03496767241423626,
+  "ground_vs_smoothed_dem_median_absolute_ft": 0.42731487508868327,
+  "ground_vs_smoothed_dem_p95_absolute_ft": 2.502269548493601,
+  "terrain_reference_points": 24,
+  "terrain_reference_median_abs_ft": 0.3911968444202554,
+  "terrain_reference_max_abs_ft": 3.7108170473793036,
+  "canopy_peaks": 18555,
+  "independent_field_or_plan_roof_validation": false
+}
