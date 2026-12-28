@@ -25,6 +25,10 @@ def main():
     data = json.loads(gzip.decompress(packed))
     manifest = json.loads((ROOT/'public/data/manifest.json').read_text())
     assert hashlib.sha256(packed).hexdigest()==manifest['atlas_sha256'], 'Atlas hash mismatch'
+    for derived in manifest.get('derived', []):
+        raw=(ROOT/'public/data'/derived['file']).read_bytes()
+        assert hashlib.sha256(raw).hexdigest()==derived['sha256'], f"Derived file mismatch: {derived['file']}"
+        assert len(raw)==derived['bytes']
     for kind in ('buildings','parcels'):
         records=data[kind]
         assert len(records)==data['meta']['counts'][kind]
@@ -35,6 +39,15 @@ def main():
     assert len(measurements)==data['meta']['counts']['heights']
     for b in measurements:
         assert 3.28<=b['height_ft']<=262.5 and b['roof_points']>=20 and b['ground_points']>=10
+    roofs=[b for b in data['buildings'] if 'roof' in b]
+    assert len(roofs)==data['meta']['counts'].get('fitted_roofs',0)
+    for b in roofs:
+        r=b['roof']
+        assert b['height_ft'] is not None and r['points']>=80
+        assert r['kind']=='lidar-fitted-gable' and r['source_year']==2021
+        assert r['fit_p90_ft']<=1.5 and r['held_out_p90_ft']<=1.7
+        assert .2<=r['left']<=1.5 and .2<=r['right']<=1.5
+        assert abs(math.hypot(*r['normal'])-1)<.00001
     assert data['terrain']['unit']=='US survey foot'
     assert data['terrain']['project']=='MA_CentralEastern_2021_B21'
     assert all(math.isfinite(v) and -100<v<1000 for v in data['terrain']['values'])
@@ -58,6 +71,7 @@ def main():
             'terrain_reference_points':len(errors),'terrain_reference_median_abs_ft':statistics.median(errors),
             'terrain_reference_max_abs_ft':max(errors),
             'canopy_peaks':len(data.get('canopy',{}).get('samples',[])),
+            'lidar_fitted_simple_gables':len(roofs),
             'independent_field_or_plan_roof_validation':False}
     (ROOT/'docs/validation.json').write_text(json.dumps(report,indent=2)+'\n')
     print(json.dumps(report,indent=2))

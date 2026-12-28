@@ -128,7 +128,9 @@ def osm_layers(boundary):
             if kind in ("proposed", "construction", "raceway"):
                 continue
             roads.append({"id": element["id"], "name": tags.get("name", ""), "kind": kind, "xy": flat,
-                          "surface": tags.get("surface"), "lanes": tags.get("lanes")})
+                          "surface": tags.get("surface"), "lanes": tags.get("lanes"),
+                          "width": tags.get("width"), "oneway": tags.get("oneway"),
+                          "sidewalk": tags.get("sidewalk")})
         elif tags.get("waterway"):
             streams.append({"name": tags.get("name", ""), "xy": flat})
         elif len(xy) > 3 and xy[0] == xy[-1]:
@@ -177,6 +179,8 @@ def main():
     print(f"{len(parcels)} distinct native parcel polygons, {len(search)} addresses", flush=True)
     heights_file = PUBLIC / "heights.json"
     heights = {r["struct_id"]: r for r in json.loads(heights_file.read_text())} if heights_file.exists() else {}
+    roofs_file = PUBLIC / "roofs.json"
+    roofs = json.loads(roofs_file.read_text()) if roofs_file.exists() else {}
     attrs, bgeom = read_geometries(SOURCES / "structures.zip", "structures_poly_10", ["STRUCT_ID", "TOWN_ID", "SOURCEDATE", "SOURCETYPE", "AREA_SQ_FT"])
     buildings = []
     for row, (record, geom) in enumerate(zip(attrs, bgeom), 1):
@@ -193,7 +197,8 @@ def main():
                           "height_ft": round(height["height_m"]*FEET_PER_M, 1) if height.get("height_m") is not None else None,
                           "ground_ft": round(height["ground_navd88_m"]*FEET_PER_M, 1) if height.get("ground_navd88_m") is not None else None,
                           "roof_points": height.get("roof_points", 0), "ground_points": height.get("ground_points", 0),
-                          "height_status": height.get("status", "not_measured")})
+                          "height_status": height.get("status", "not_measured"),
+                          **({"roof": roofs[str(record["STRUCT_ID"])]} if str(record["STRUCT_ID"]) in roofs else {})})
     print("Fetching pinned terrain and processing OSM", flush=True)
     ground = terrain(boundary)
     layers = osm_layers(boundary)
@@ -220,14 +225,21 @@ def main():
     with_height = sum(b["height_ft"] is not None for b in buildings)
     canopy_path = PUBLIC / "canopy.json"
     canopy = json.loads(canopy_path.read_text()) if canopy_path.exists() else {"samples": []}
+    derived = []
+    for name in ["heights.json", "canopy.json", "roofs.json", "height-validation.json", "roof-validation.json"]:
+        path = PUBLIC / name
+        if path.exists():
+            raw = path.read_bytes()
+            derived.append({"file": name, "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)})
     meta = {"title": "Open Arlington", "snapshot": SNAPSHOT, "built": datetime.now(timezone.utc).isoformat(),
             "origin": list(ORIGIN), "crs": "EPSG:2249", "unit": "US survey foot", "fiscal_year": 2026,
             "counts": {"buildings": len(buildings), "parcels": len(parcels), "addresses": len(search), "heights": with_height,
-                       "streets": len(layers["roads"]), "canopy_samples": len(canopy["samples"])},
+                       "streets": len(layers["roads"]), "canopy_samples": len(canopy["samples"]),
+                       "fitted_roofs": sum("roof" in b for b in buildings)},
             "height_method": "2021 USGS lidar: class-6 roof p99 minus median class-2 ground in a 1–5 m ring",
             "height_limit": "Approximate derived heights; no field survey or local registration correction. Unknown heights are flat outlines.",
             "credits": ["MassGIS (Bureau of Geographic Information), Commonwealth of Massachusetts EOTSS", "USGS 3DEP", "© OpenStreetMap contributors, ODbL"],
-            "sources": sources}
+            "sources": sources, "derived": derived}
     data = {"meta": meta, "boundary": source_boundary, "buildings": buildings, "parcels": parcels,
             "search": sorted(search), "terrain": ground, "osm": layers, "places": places, "canopy": canopy}
     raw = json.dumps(data, separators=(",", ":"), allow_nan=False).encode()

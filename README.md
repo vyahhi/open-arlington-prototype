@@ -24,8 +24,10 @@ Open the local URL printed by Vite (usually <http://127.0.0.1:5173>). Build a st
 - 15,186 MassGIS structure outlines and 12,592 native parcel polygons.
 - 15,655 searchable site addresses from FY2026 assessor data; no owner or mailing information.
 - 13,491 approximate roof-height estimates from 2021 USGS lidar. The remaining structures stay flat outlines. Coverage is 99.58% for outlines at least 650 sq ft; 88.84% across all structures including small outbuildings.
+- 1,004 simple gable profiles fitted to the existing roof returns, with point-support and held-out residual checks. Complex and unsupported roofs keep simplified masses; the height estimates are unchanged.
 - Real terrain, OpenStreetMap streets/paths/park and water multipolygons, and 18,555 lidar canopy peaks. Canopy peaks are not an inventory of individual trees.
 - Atlas orbit/pan/zoom, a 2D view, keyboard and on-screen walking controls, record inspection, height/year colors, layer switches, and links that restore the selected record and viewpoint.
+- An immersive Walk with sun shadows, a procedural sky, textured asphalt and paving, nearby facade trim/glazing/doors, illustrative sidewalk sections and parked cars, and canopy detail that varies with distance. These finishes are illustration, not photographs or a facade survey.
 - No audio, account system, analytics, paid tiles or external runtime services.
 
 Drag to orbit; right drag to pan; scroll to zoom. In Walk, drag to look and use WASD/arrows or on-screen buttons to move. Press `/` to search and Escape to close a record.
@@ -35,6 +37,7 @@ Drag to orbit; right drag to pan; scroll to zoom. In Walk, drag to look and use 
 ```sh
 npm test
 python3 scripts/check_snapshot.py
+.venv/bin/python -m unittest discover -s tests -p 'test_*.py'
 npx playwright install chromium
 npm run test:e2e
 npm run build
@@ -55,6 +58,7 @@ uv venv --python python3.13 .venv
 uv pip install --python .venv/bin/python -r requirements.txt
 .venv/bin/python scripts/fetch_sources.py
 .venv/bin/python scripts/measure_heights.py
+.venv/bin/python scripts/derive_roofs.py
 .venv/bin/python scripts/derive_canopy.py
 .venv/bin/python scripts/build_data.py
 .venv/bin/python scripts/check_snapshot.py

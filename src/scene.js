@@ -1,7 +1,24 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import earcut from "earcut";
 import { terrainHeight, pointInPolygons } from "./data.js";
+import {
+  buildingMaterial,
+  surfaceMaterial,
+  createSky,
+} from "./street-materials.js";
+import {
+  isCarriageway,
+  roadWidth,
+  ribbonEdges,
+  distanceToSegment,
+  facadeProfile,
+  roofDrop,
+  roofPolygons,
+  ridgeRing,
+} from "./street-geometry.js";
+import { WalkDetail } from "./walk-detail.js";
 
 const shade = new THREE.Color();
 const neutral = new THREE.Color("#d7b79b");
@@ -59,17 +76,41 @@ export class ArlingtonScene {
       MIDDLE: THREE.MOUSE.DOLLY,
       RIGHT: THREE.MOUSE.PAN,
     };
-    this.scene.add(new THREE.HemisphereLight("#fff9e9", "#80926e", 2.3));
-    const sun = new THREE.DirectionalLight("#fff2d4", 2.5);
+    this.fill = new THREE.HemisphereLight("#dbe9f4", "#8b8e76", 1.45);
+    this.scene.add(this.fill);
+    const sun = (this.sun = new THREE.DirectionalLight("#fff0d5", 2.6));
     sun.position.set(-4000, 9000, 2000);
-    this.scene.add(sun);
+    this.scene.add(sun, sun.target);
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    sun.shadow.mapSize.setScalar(
+      matchMedia("(max-width: 760px)").matches ? 1024 : 2048,
+    );
+    Object.assign(sun.shadow.camera, {
+      left: -330,
+      right: 330,
+      top: 330,
+      bottom: -330,
+      near: 10,
+      far: 2200,
+    });
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.75;
+    sun.shadow.radius = 2;
+    const sky = createSky();
+    this.sky = sky.sky;
+    this.sunDirection = sky.sun;
+    this.scene.add(this.sky);
     this.raycaster = new THREE.Raycaster();
     this.pointer = new THREE.Vector2();
     this.buildingGrid = new Map();
     this.roadPoints = [];
+    this.roadSegments = [];
+    this.roadGrid = new Map();
     this.layers = {};
     this.labels = [];
     this.lookDown = false;
+    this.walkDetail = new WalkDetail(this);
     this.registerEvents();
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(container);
@@ -142,12 +183,11 @@ export class ArlingtonScene {
     g.computeVertexNormals();
     this.terrainMesh = new THREE.Mesh(
       g,
-      new THREE.MeshStandardMaterial({
+      Object.assign(surfaceMaterial("grass", "#ffffff"), {
         vertexColors: true,
-        roughness: 1,
-        metalness: 0,
       }),
     );
+    this.terrainMesh.receiveShadow = true;
     this.scene.add(this.terrainMesh);
   }
 
@@ -179,72 +219,66 @@ export class ArlingtonScene {
         a.rings,
         a.kind === "water" ? 1.1 : 1,
       );
-    const widths = {
-      motorway: 65,
-      trunk: 48,
-      primary: 38,
-      secondary: 34,
-      tertiary: 29,
-      residential: 22,
-      unclassified: 22,
-      living_street: 17,
-      service: 13,
-      footway: 4,
-      path: 4,
-      cycleway: 9,
-      steps: 4,
-      pedestrian: 12,
-      track: 9,
-    };
-    const roadKinds = new Set([
-      "motorway",
-      "trunk",
-      "primary",
-      "secondary",
-      "tertiary",
-      "residential",
-      "unclassified",
-      "living_street",
-      "service",
-      "pedestrian",
-    ]);
-    for (const road of this.data.osm.roads) {
-      const width = widths[road.kind] ?? (road.kind.endsWith("_link") ? 22 : 4),
-        array =
-          roadKinds.has(road.kind) || road.kind.endsWith("_link")
-            ? roads
-            : paths;
-      for (let k = 0; k < road.xy.length - 2; k += 2) {
-        const ax = road.xy[k],
-          an = road.xy[k + 1],
-          bx = road.xy[k + 2],
-          bn = road.xy[k + 3],
-          length = Math.hypot(bx - ax, bn - an);
+    for (const [roadIndex, road] of this.data.osm.roads.entries()) {
+      const width = roadWidth(road),
+        carriageway = isCarriageway(road),
+        array = carriageway ? roads : paths,
+        edges = ribbonEdges(road.xy, width);
+      // The same mitered edges are interpolated across each draped segment.
+      for (let k = 0; k < edges.length - 1; k++) {
+        const ax = (edges[k][0][0] + edges[k][1][0]) / 2,
+          an = (edges[k][0][1] + edges[k][1][1]) / 2,
+          bx = (edges[k + 1][0][0] + edges[k + 1][1][0]) / 2,
+          bn = (edges[k + 1][0][1] + edges[k + 1][1][1]) / 2;
+        const length = Math.hypot(bx - ax, bn - an);
         if (length < 0.01) continue;
-        const cuts = Math.max(1, Math.ceil(length / 40)),
-          nx = ((-(bn - an) / length) * width) / 2,
-          nn = (((bx - ax) / length) * width) / 2;
+        const segment = {
+          ax,
+          an,
+          bx,
+          bn,
+          length,
+          width,
+          carriageway,
+          road: roadIndex,
+        };
+        const id = this.roadSegments.push(segment) - 1;
+        for (
+          let gx = Math.floor((Math.min(ax, bx) - width) / 100);
+          gx <= Math.floor((Math.max(ax, bx) + width) / 100);
+          gx++
+        )
+          for (
+            let gn = Math.floor((Math.min(an, bn) - width) / 100);
+            gn <= Math.floor((Math.max(an, bn) + width) / 100);
+            gn++
+          ) {
+            const key = `${gx},${gn}`;
+            if (!this.roadGrid.has(key)) this.roadGrid.set(key, []);
+            this.roadGrid.get(key).push(id);
+          }
+        const cuts = Math.max(1, Math.ceil(length / 24));
         for (let j = 0; j < cuts; j++) {
-          const u = j / cuts,
-            v = (j + 1) / cuts,
-            x = ax + (bx - ax) * u,
-            n = an + (bn - an) * u,
-            xx = ax + (bx - ax) * v,
-            nnn = an + (bn - an) * v;
-          const p = [
-            [x + nx, n + nn],
-            [x - nx, n - nn],
-            [xx + nx, nnn + nn],
-            [xx - nx, nnn - nn],
-          ];
+          const corners = [];
+          for (const u of [j / cuts, (j + 1) / cuts])
+            for (const side of [0, 1])
+              corners.push(
+                edges[k][side].map(
+                  (v, axis) => v + (edges[k + 1][side][axis] - v) * u,
+                ),
+              );
           for (const i of [0, 1, 2, 2, 1, 3])
-            array.push(p[i][0], this.ground(...p[i]) + 1.4, -p[i][1]);
-          if (
-            roadKinds.has(road.kind) &&
-            road.kind !== "motorway" &&
-            road.kind !== "trunk"
-          )
-            this.roadPoints.push([x, n, Math.atan2(bx - ax, bn - an)]);
+            array.push(
+              corners[i][0],
+              this.ground(...corners[i]) + 1.4,
+              -corners[i][1],
+            );
+          if (carriageway && !["motorway", "trunk"].includes(road.kind))
+            this.roadPoints.push([
+              ax + ((bx - ax) * j) / cuts,
+              an + ((bn - an) * j) / cuts,
+              Math.atan2(bx - ax, bn - an),
+            ]);
         }
       }
     }
@@ -265,27 +299,74 @@ export class ArlingtonScene {
           water.push(p[0], this.ground(...p) + 1.2, -p[1]);
       }
     }
-    const mesh = (p, color) =>
-      new THREE.Mesh(
+    const mesh = (p, kind, color) => {
+      const result = new THREE.Mesh(
         this.geometry(p),
-        new THREE.MeshStandardMaterial({
-          color,
-          roughness: 1,
-          side: THREE.DoubleSide,
-          depthWrite: true,
-        }),
+        surfaceMaterial(kind, color),
       );
+      result.receiveShadow = true;
+      return result;
+    };
     this.layers.parks = new THREE.Group();
-    this.layers.parks.add(mesh(park, "#adc597"), mesh(water, "#86b4a8"));
+    this.layers.parks.add(
+      mesh(park, "grass", "#93ad79"),
+      mesh(water, "water", "#567f85"),
+    );
     this.scene.add(this.layers.parks);
     this.layers.streets = new THREE.Group();
-    this.layers.streets.add(mesh(roads, "#c3c3b1"), mesh(paths, "#ece7d2"));
+    this.layers.streets.add(
+      mesh(roads, "asphalt", "#62686b"),
+      mesh(paths, "concrete", "#c6c3b2"),
+    );
     this.scene.add(this.layers.streets);
+  }
+
+  roadSegmentsNear(x, north, radius = 100) {
+    const ids = new Set();
+    for (
+      let gx = Math.floor((x - radius) / 100);
+      gx <= Math.floor((x + radius) / 100);
+      gx++
+    )
+      for (
+        let gn = Math.floor((north - radius) / 100);
+        gn <= Math.floor((north + radius) / 100);
+        gn++
+      )
+        for (const id of this.roadGrid.get(`${gx},${gn}`) ?? []) ids.add(id);
+    return [...ids].map((i) => this.roadSegments[i]);
+  }
+
+  otherRoadAt(x, north, ownRoad, margin = 0) {
+    return this.roadSegmentsNear(x, north, 40).some(
+      (s) =>
+        s.carriageway &&
+        s.road !== ownRoad &&
+        distanceToSegment(x, north, s).distance < s.width / 2 + margin,
+    );
+  }
+
+  closestRoad(x, north) {
+    let best = null;
+    for (const s of this.roadSegmentsNear(x, north, 240)) {
+      if (
+        !s.carriageway ||
+        ["motorway", "trunk", "service", "pedestrian"].includes(
+          this.data.osm.roads[s.road].kind,
+        )
+      )
+        continue;
+      const p = distanceToSegment(x, north, s);
+      if (!best || p.distance < best.distance) best = { ...p, segment: s };
+    }
+    return best;
   }
 
   async makeBuildings() {
     const positions = [],
       colors = [],
+      facadeUV = [],
+      facadeInfo = [],
       triangleIds = [],
       ranges = [];
     for (let index = 0; index < this.data.buildings.length; index++) {
@@ -294,11 +375,14 @@ export class ArlingtonScene {
         base = this.ground(...b.xy) + 1.6,
         h = b.height_ft ?? 0.45;
       const color = this.buildingColor(b);
-      const add = (x, y, z, light) => {
+      const profile = facadeProfile(b, this.data.parcels[b.overlaps[0]?.[0]]);
+      const add = (x, y, z, light, u, v, roof = 0) => {
         positions.push(x, y, z);
         colors.push(color.r * light, color.g * light, color.b * light);
+        facadeUV.push(u, v);
+        facadeInfo.push(roof, profile.seed, profile.brick ? 1 : 0, h);
       };
-      for (const polygon of b.rings) {
+      for (const polygon of roofPolygons(b.rings, b.roof)) {
         const flat = [],
           holes = [];
         for (const ring of polygon) {
@@ -307,12 +391,34 @@ export class ArlingtonScene {
         }
         const triangles = earcut(flat, holes);
         for (let k = 0; k < triangles.length; k += 3) {
-          for (const j of [triangles[k], triangles[k + 2], triangles[k + 1]])
-            add(flat[j * 2], base + h, -flat[j * 2 + 1], 1.08);
+          for (const j of [triangles[k], triangles[k + 1], triangles[k + 2]])
+            add(
+              flat[j * 2],
+              base + h - roofDrop(flat[j * 2], flat[j * 2 + 1], b.roof),
+              -flat[j * 2 + 1],
+              1.08,
+              flat[j * 2],
+              flat[j * 2 + 1],
+              1,
+            );
           triangleIds.push(index);
         }
-        if (b.height_ft !== null)
-          for (const ring of polygon) {
+      }
+      if (b.height_ft !== null)
+        for (const polygon of b.rings)
+          for (const [ringIndex, sourceRing] of polygon.entries()) {
+            let ring = ridgeRing(sourceRing, b.roof);
+            let area = 0;
+            for (let i = 0; i < ring.length; i += 2) {
+              const j = (i + 2) % ring.length;
+              area += ring[i] * ring[j + 1] - ring[j] * ring[i + 1];
+            }
+            if (area > 0 !== (ringIndex === 0))
+              ring = Array.from({ length: ring.length / 2 }, (_, i) =>
+                ring.slice(i * 2, i * 2 + 2),
+              )
+                .reverse()
+                .flat();
             for (let i = 0; i < ring.length; i += 2) {
               const j = (i + 2) % ring.length,
                 ax = ring[i] / 10,
@@ -326,19 +432,25 @@ export class ArlingtonScene {
                 this.ground(ax, an) + 1.4,
                 this.ground(bx, bn) + 1.4,
               );
+              const atop = base + h - roofDrop(ax, an, b.roof),
+                btop = base + h - roofDrop(bx, bn, b.roof);
               for (const v of [
                 [ax, foot, -an],
                 [bx, foot, -bn],
-                [bx, base + h, -bn],
+                [bx, btop, -bn],
                 [ax, foot, -an],
-                [bx, base + h, -bn],
-                [ax, base + h, -an],
+                [bx, btop, -bn],
+                [ax, atop, -an],
               ])
-                add(...v, light);
+                add(
+                  ...v,
+                  light,
+                  ((v[0] - ax) * (bx - ax) + (-v[2] - an) * (bn - an)) / len,
+                  v[1] - base,
+                );
               triangleIds.push(index, index);
             }
           }
-      }
       ranges.push([start, colors.length]);
       const xs = b.rings.flatMap((p) =>
           p.flatMap((r) => r.filter((_, i) => i % 2 === 0).map((v) => v / 10)),
@@ -362,12 +474,33 @@ export class ArlingtonScene {
     this.triangleIds = new Uint32Array(triangleIds);
     this.layers.buildings = new THREE.Mesh(
       this.geometry(positions, colors),
-      new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        roughness: 0.95,
-        side: THREE.DoubleSide,
-      }),
+      buildingMaterial(),
     );
+    this.layers.buildings.geometry.setAttribute(
+      "facadeUV",
+      new THREE.Float32BufferAttribute(facadeUV, 2),
+    );
+    this.layers.buildings.geometry.setAttribute(
+      "facadeInfo",
+      new THREE.Float32BufferAttribute(facadeInfo, 4),
+    );
+    this.layers.buildings.castShadow = true;
+    this.layers.buildings.receiveShadow = true;
+    this.layers.buildings.material.shadowSide = THREE.BackSide;
+    this.atlasBuildingGeometry = this.layers.buildings.geometry;
+    this.walkBuildingGeometry = new THREE.BufferGeometry();
+    for (const [name, attribute] of Object.entries(
+      this.atlasBuildingGeometry.attributes,
+    ))
+      this.walkBuildingGeometry.setAttribute(name, attribute);
+    this.walkBuildingIndex = new THREE.BufferAttribute(
+      new Uint32Array(positions.length / 3),
+      1,
+    ).setUsage(THREE.DynamicDrawUsage);
+    this.walkBuildingGeometry.setIndex(this.walkBuildingIndex);
+    this.walkBuildingGeometry.setDrawRange(0, 0);
+    this.walkBuildingGeometry.boundingSphere =
+      this.atlasBuildingGeometry.boundingSphere.clone();
     this.scene.add(this.layers.buildings);
   }
 
@@ -402,6 +535,8 @@ export class ArlingtonScene {
   recolor(mode) {
     this.dirty = true;
     this.colorMode = mode;
+    this.layers.buildings.material.userData.natural.value =
+      mode === "neutral" ? 1 : 0;
     const colors = this.layers.buildings.geometry.getAttribute("color");
     for (let i = 0; i < this.data.buildings.length; i++) {
       const c = this.buildingColor(this.data.buildings[i]);
@@ -449,44 +584,112 @@ export class ArlingtonScene {
       const h = top - this.ground(x, n);
       return h >= 15 && h <= 150;
     });
-    const crowns = new THREE.InstancedMesh(
-      new THREE.IcosahedronGeometry(1, 0),
-      new THREE.MeshStandardMaterial({
-        color: "#70975f",
-        roughness: 1,
-        flatShading: true,
-      }),
-      records.length,
-    );
-    const trunks = new THREE.InstancedMesh(
-      new THREE.CylinderGeometry(0.6, 0.9, 1, 5),
-      new THREE.MeshStandardMaterial({ color: "#8a8167", roughness: 1 }),
-      records.length,
-    );
+    const crownGeometry = (detail) => {
+      const lobes = [
+        [
+          [0, 0.3, 0],
+          [0.72, 0.75, 0.72],
+        ],
+        [
+          [-0.42, -0.08, 0.02],
+          [0.68, 0.73, 0.67],
+        ],
+        [
+          [0.43, -0.1, 0.05],
+          [0.68, 0.7, 0.68],
+        ],
+        [
+          [0.04, -0.18, 0.43],
+          [0.68, 0.7, 0.66],
+        ],
+        [
+          [-0.04, -0.15, -0.43],
+          [0.67, 0.69, 0.66],
+        ],
+      ].map(([position, scale]) => {
+        const geometry = new THREE.IcosahedronGeometry(1, detail);
+        const vertices = geometry.getAttribute("position"),
+          normals = geometry.getAttribute("normal");
+        const normal = new THREE.Vector3();
+        for (let i = 0; i < vertices.count; i++) {
+          normal.fromBufferAttribute(vertices, i).normalize();
+          normals.setXYZ(i, normal.x, normal.y, normal.z);
+        }
+        geometry.scale(...scale);
+        geometry.translate(...position);
+        return geometry;
+      });
+      const geometry = mergeGeometries(lobes);
+      for (const lobe of lobes) lobe.dispose();
+      return geometry;
+    };
+    const high = crownGeometry(1),
+      low = crownGeometry(0),
+      leaf = surfaceMaterial("leaf", "#ffffff");
+    const trunkGeometry = new THREE.CylinderGeometry(0.45, 0.8, 1, 6);
+    const bark = new THREE.MeshStandardMaterial({
+      color: "#706454",
+      roughness: 1,
+    });
+    const tiles = new Map();
+    for (const record of records) {
+      const key = `${Math.floor(record[0] / 800)},${Math.floor(record[1] / 800)}`;
+      if (!tiles.has(key)) tiles.set(key, []);
+      tiles.get(key).push(record);
+    }
+    this.layers.canopy = new THREE.Group();
+    this.canopyTiles = [];
     const object = new THREE.Object3D(),
       color = new THREE.Color();
-    records.forEach(([x, n, top], i) => {
-      const base = this.ground(x, n),
-        h = top - base,
-        r = Math.max(7, Math.min(18, h * 0.21));
-      object.position.set(x, base + h * 0.72, -n);
-      object.scale.set(r, h * 0.29, r);
-      object.rotation.set(0, (x + n) % 6, 0);
-      object.updateMatrix();
-      crowns.setMatrixAt(i, object.matrix);
-      color.setHSL(
-        0.25 + (i % 9) * 0.003,
-        0.19 + (i % 5) * 0.01,
-        0.39 + (i % 7) * 0.009,
-      );
-      crowns.setColorAt(i, color);
-      object.position.y = base + h * 0.29;
-      object.scale.set(1, h * 0.58, 1);
-      object.updateMatrix();
-      trunks.setMatrixAt(i, object.matrix);
-    });
-    this.layers.canopy = new THREE.Group();
-    this.layers.canopy.add(crowns, trunks);
+    for (const [key, samples] of tiles) {
+      const [gx, gn] = key.split(",").map(Number),
+        cx = gx * 800 + 400,
+        cn = gn * 800 + 400;
+      const cy = this.ground(cx, cn),
+        lod = new THREE.LOD();
+      lod.position.set(cx, cy, -cn);
+      for (const [geometry, distance] of [
+        [high, 0],
+        [low, 1050],
+      ]) {
+        const group = new THREE.Group();
+        const crowns = new THREE.InstancedMesh(geometry, leaf, samples.length);
+        const trunks = new THREE.InstancedMesh(
+          trunkGeometry,
+          bark,
+          samples.length,
+        );
+        crowns.castShadow = true;
+        crowns.receiveShadow = true;
+        trunks.castShadow = true;
+        samples.forEach(([x, n, top], i) => {
+          const base = this.ground(x, n),
+            h = top - base,
+            r = Math.max(7, Math.min(18, h * 0.21));
+          object.position.set(x - cx, base + h * 0.72 - cy, -n + cn);
+          object.rotation.set(0, (x + n) % 6, 0);
+          object.scale.set(r, h * 0.29, r);
+          object.updateMatrix();
+          crowns.setMatrixAt(i, object.matrix);
+          color.setHSL(
+            0.24 + (i % 9) * 0.006,
+            0.3 + (i % 5) * 0.025,
+            0.24 + (i % 7) * 0.015,
+          );
+          crowns.setColorAt(i, color);
+          object.position.y = base + h * 0.29 - cy;
+          object.scale.set(1, h * 0.58, 1);
+          object.updateMatrix();
+          trunks.setMatrixAt(i, object.matrix);
+        });
+        crowns.computeBoundingSphere();
+        trunks.computeBoundingSphere();
+        group.add(crowns, trunks);
+        lod.addLevel(group, distance);
+      }
+      this.layers.canopy.add(lod);
+      this.canopyTiles.push({ lod, x: cx, north: cn });
+    }
     this.scene.add(this.layers.canopy);
   }
 
@@ -500,78 +703,65 @@ export class ArlingtonScene {
     )
       return;
     this.lastDetail = { ...this.walkPosition };
-    if (this.windows) {
-      this.scene.remove(this.windows);
-      this.windows.geometry.dispose();
-      this.windows.material.dispose();
-    }
-    const { x, north } = this.walkPosition,
-      ids = new Set(),
-      positions = [];
-    for (let dx = -2; dx <= 2; dx++)
-      for (let dn = -2; dn <= 2; dn++)
-        for (const id of this.buildingGrid.get(
-          Math.floor(x / 200) + dx + "," + (Math.floor(north / 200) + dn),
-        ) ?? [])
+    this.updateWalkBuildings(this.walkPosition);
+    for (const tile of this.canopyTiles)
+      tile.lod.visible =
+        Math.hypot(
+          tile.x - this.walkPosition.x,
+          tile.north - this.walkPosition.north,
+        ) < 3600;
+    this.walkDetail.rebuild(this.walkPosition);
+  }
+
+  updateWalkBuildings({ x, north }) {
+    const ids = new Set();
+    for (
+      let gx = Math.floor((x - 3900) / 200);
+      gx <= Math.floor((x + 3900) / 200);
+      gx++
+    )
+      for (
+        let gn = Math.floor((north - 3900) / 200);
+        gn <= Math.floor((north + 3900) / 200);
+        gn++
+      )
+        for (const id of this.buildingGrid.get(`${gx},${gn}`) ?? [])
           ids.add(id);
+    let used = 0;
+    const triangleIds = [];
     for (const id of ids) {
       const b = this.data.buildings[id];
-      if (
-        b.height_ft === null ||
-        b.height_ft < 13 ||
-        Math.hypot(b.xy[0] - x, b.xy[1] - north) > 380
-      )
-        continue;
-      const base = this.ground(...b.xy) + 1.6;
-      for (const polygon of b.rings) {
-        const ring = polygon[0];
-        for (let k = 0; k < ring.length; k += 2) {
-          const j = (k + 2) % ring.length,
-            ax = ring[k] / 10,
-            an = ring[k + 1] / 10,
-            bx = ring[j] / 10,
-            bn = ring[j + 1] / 10,
-            length = Math.hypot(bx - ax, bn - an);
-          if (length < 9) continue;
-          const count = Math.max(1, Math.floor(length / 11)),
-            dx = (bx - ax) / length,
-            dn = (bn - an) / length;
-          // A slight offset on either side makes procedural windows independent
-          // of source ring winding; these details are explicitly illustration.
-          for (
-            let floor = 0;
-            floor < Math.min(8, Math.floor(b.height_ft / 10));
-            floor++
-          )
-            for (let w = 0; w < count; w++) {
-              const center = ((w + 0.5) * length) / count,
-                cx = ax + dx * center,
-                cn = an + dn * center,
-                low = base + 5 + floor * 10,
-                high = Math.min(base + b.height_ft - 2, low + 4.2);
-              if (high <= low) continue;
-              for (const side of [-1, 1]) {
-                const xx = cx + dn * 0.12 * side,
-                  nn = cn - dx * 0.12 * side;
-                const a = [xx - dx * 1.5, low, -(nn - dn * 1.5)],
-                  b = [xx + dx * 1.5, low, -(nn + dn * 1.5)],
-                  c = [a[0], high, a[2]],
-                  d = [b[0], high, b[2]];
-                for (const p of [a, b, c, c, b, d]) positions.push(...p);
-              }
-            }
-        }
-      }
+      if (Math.hypot(b.xy[0] - x, b.xy[1] - north) > 3900) continue;
+      const [start, end] = this.buildingRanges[id];
+      for (let i = start / 3; i < end / 3; i++)
+        this.walkBuildingIndex.array[used++] = i;
+      for (let i = start / 9; i < end / 9; i++) triangleIds.push(id);
     }
-    this.windows = new THREE.Mesh(
-      this.geometry(positions),
-      new THREE.MeshStandardMaterial({
-        color: "#7c8d87",
-        roughness: 0.35,
-        side: THREE.DoubleSide,
-      }),
-    );
-    this.scene.add(this.windows);
+    this.walkBuildingIndex.clearUpdateRanges();
+    this.walkBuildingIndex.addUpdateRange(0, used);
+    this.walkBuildingIndex.needsUpdate = true;
+    this.walkBuildingGeometry.setDrawRange(0, used);
+    this.walkTriangleIds = new Uint32Array(triangleIds);
+  }
+
+  updateSun(position, force = false) {
+    if (
+      !force &&
+      this.lastSun &&
+      Math.hypot(
+        position.x - this.lastSun.x,
+        position.north - this.lastSun.north,
+      ) < 65
+    )
+      return;
+    this.lastSun = { ...position };
+    const y = this.ground(position.x, position.north);
+    this.sun.target.position.set(position.x, y, -position.north);
+    this.sun.position
+      .copy(this.sun.target.position)
+      .addScaledVector(this.sunDirection, 1100);
+    this.sun.target.updateMatrixWorld();
+    this.renderer.shadowMap.needsUpdate = true;
   }
 
   makeBoundary() {
@@ -665,7 +855,10 @@ export class ArlingtonScene {
               n = ring[at + 1] / 10,
               y =
                 kind === "building"
-                  ? this.ground(...record.xy) + 1.8 + (record.height_ft ?? 0)
+                  ? this.ground(...record.xy) +
+                    1.8 +
+                    (record.height_ft ?? 0) -
+                    roofDrop(x, n, record.roof)
                   : this.ground(x, n) + 3;
             positions.push(x, y + 1, -n);
           }
@@ -694,6 +887,8 @@ export class ArlingtonScene {
     if (this.mode === "walk") {
       const near = this.nearestRoad(x, north);
       this.walkPosition = { x: near[0], north: near[1] };
+      this.yaw = near[2] ?? this.yaw;
+      this.lastDetail = null;
       return;
     }
     const y = this.ground(x, north),
@@ -717,6 +912,36 @@ export class ArlingtonScene {
   }
 
   nearestRoad(x, north) {
+    const candidatesNear = this.roadSegmentsNear(x, north, 300)
+      .filter(
+        (s) =>
+          s.carriageway &&
+          !["motorway", "trunk", "service", "pedestrian"].includes(
+            this.data.osm.roads[s.road].kind,
+          ),
+      )
+      .map((s) => ({ ...distanceToSegment(x, north, s), segment: s }))
+      .filter((p) => p.distance < 300 && !this.collides(p.x, p.north))
+      .sort((a, b) => {
+        const score = (p) =>
+          p.distance -
+          (["primary", "secondary", "tertiary"].includes(
+            this.data.osm.roads[p.segment.road].kind,
+          )
+            ? 95
+            : 0);
+        return score(a) - score(b);
+      });
+    const closest = candidatesNear[0] ?? this.closestRoad(x, north);
+    if (closest && !this.collides(closest.x, closest.north))
+      return [
+        closest.x,
+        closest.north,
+        Math.atan2(
+          closest.segment.bx - closest.segment.ax,
+          closest.segment.bn - closest.segment.an,
+        ),
+      ];
     const candidates = this.roadPoints
       .map((p) => ({ p, d: (p[0] - x) ** 2 + (p[1] - north) ** 2 }))
       .sort((a, b) => a.d - b.d);
@@ -736,12 +961,14 @@ export class ArlingtonScene {
       this.controls.enabled = false;
       this.camera.near = 0.3;
       this.camera.far = 25000;
+      this.camera.fov = 65;
       this.yaw = p[2] ?? 0;
       this.pitch = -0.02;
     } else {
       this.controls.enabled = true;
       this.camera.near = 1;
       this.camera.far = 90000;
+      this.camera.fov = 42;
       this.mode = mode;
       this.goTo(this.walkPosition.x, this.walkPosition.north, 1700, true);
     }
@@ -750,15 +977,27 @@ export class ArlingtonScene {
     this.keys.clear();
     if (mode === "walk") {
       this.lastDetail = null;
-      this.scene.fog = new THREE.Fog("#e0e9d7", 700, 7000);
+      this.scene.fog = new THREE.Fog("#dce4e5", 500, 4200);
+      this.fill.intensity = 1.25;
+      this.renderer.shadowMap.enabled = true;
+      this.sun.castShadow = true;
+      this.layers.buildings.material.userData.walk.value = 1;
+      this.layers.buildings.geometry = this.walkBuildingGeometry;
+      this.sky.visible = true;
+      this.walkDetail.setVisible(true);
+      this.updateSun(this.walkPosition, true);
     } else {
       this.scene.fog = null;
-      if (this.windows) {
-        this.scene.remove(this.windows);
-        this.windows.geometry.dispose();
-        this.windows.material.dispose();
-        this.windows = null;
-      }
+      this.fill.intensity = 1.45;
+      this.renderer.shadowMap.enabled = false;
+      this.sun.castShadow = false;
+      this.sun.position.set(-4000, 9000, 2000);
+      this.sun.target.position.set(0, 0, 0);
+      this.layers.buildings.material.userData.walk.value = 0;
+      this.layers.buildings.geometry = this.atlasBuildingGeometry;
+      this.sky.visible = false;
+      this.walkDetail.setVisible(false);
+      for (const tile of this.canopyTiles) tile.lod.visible = true;
     }
   }
 
@@ -811,13 +1050,15 @@ export class ArlingtonScene {
     const t = this.data.terrain;
     p.x = Math.max(t.west + 30, Math.min(t.east - 30, p.x));
     p.north = Math.max(t.south + 30, Math.min(t.north - 30, p.north));
-    const eye = this.ground(p.x, p.north) + 6.3;
+    const eye = this.ground(p.x, p.north) + 7.0;
     this.camera.position.set(p.x, eye, -p.north);
     this.camera.lookAt(
       p.x + Math.sin(this.yaw) * 10,
       eye + Math.sin(this.pitch) * 10,
       -p.north - Math.cos(this.yaw) * 10,
     );
+    this.sky.position.copy(this.camera.position);
+    this.updateSun(p);
   }
 
   pick(event) {
@@ -832,7 +1073,12 @@ export class ArlingtonScene {
       ? this.raycaster.intersectObject(this.layers.buildings)[0]
       : null;
     if (hit) {
-      this.onSelect("building", this.triangleIds[hit.faceIndex]);
+      this.onSelect(
+        "building",
+        (this.mode === "walk" ? this.walkTriangleIds : this.triangleIds)[
+          hit.faceIndex
+        ],
+      );
       return;
     }
     const ground = this.raycaster.intersectObject(this.terrainMesh)[0];

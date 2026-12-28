@@ -5,6 +5,9 @@ test("atlas, address search, source inspection, layers and share links", async (
 }, testInfo) => {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
   const external = [];
   page.on("request", (request) => {
     if (
@@ -63,10 +66,34 @@ test("walking starts outside structures, moves, and restores from a shared view"
 }, testInfo) => {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
   await page.goto("/");
   await page.waitForFunction(() => window.openArlington?.scene?.ready);
   await page.locator("#walk-mode").click();
   await expect(page.locator("#walk-help")).toBeVisible();
+  await page.waitForFunction(
+    () => window.openArlington.scene.walkDetail.stats.windows > 0,
+  );
+  const detail = await page.evaluate(() => {
+    const s = openArlington.scene;
+    return {
+      sky: s.sky.visible,
+      fov: s.camera.fov,
+      windows: s.walkDetail.stats.windows,
+      sidewalks: s.walkDetail.stats.sidewalkSections,
+      drawn: s.layers.buildings.geometry.drawRange.count,
+      total: s.atlasBuildingGeometry.attributes.position.count,
+      mapped: s.walkTriangleIds.length * 3,
+    };
+  });
+  expect(detail.sky).toBe(true);
+  expect(detail.fov).toBe(65);
+  expect(detail.windows).toBeGreaterThan(0);
+  expect(detail.sidewalks).toBeGreaterThan(0);
+  expect(detail.drawn).toBeLessThan(detail.total);
+  expect(detail.drawn).toBe(detail.mapped);
   const before = await page.evaluate(() => ({
     view: openArlington.scene.view(),
     collision: openArlington.scene.collides(
@@ -100,5 +127,70 @@ test("walking starts outside structures, moves, and restores from a shared view"
   });
   await page.locator("#exit-walk").click();
   expect(await page.evaluate(() => openArlington.scene.mode)).toBe("atlas");
+  expect(
+    await page.evaluate(
+      () =>
+        openArlington.scene.layers.buildings.geometry ===
+        openArlington.scene.atlasBuildingGeometry,
+    ),
+  ).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test("walking picks the right building after culling, and detail obeys layer switches", async ({
+  page,
+}) => {
+  const errors = [];
+  page.on("console", (m) => {
+    if (m.type() === "error") errors.push(m.text());
+  });
+  await page.goto("/");
+  await page.waitForFunction(() => window.openArlington?.scene?.ready);
+  await page.locator("#walk-mode").click();
+  await page.waitForFunction(
+    () => window.openArlington.scene.walkDetail.stats.windows > 0,
+  );
+  const target = await page.evaluate(() => {
+    const s = openArlington.scene,
+      rect = s.renderer.domElement.getBoundingClientRect();
+    for (const x of [-0.55, 0.55, -0.35, 0.35])
+      for (const y of [0, 0.2, -0.2]) {
+        s.raycaster.setFromCamera({ x, y }, s.camera);
+        const hit = s.raycaster.intersectObject(s.layers.buildings)[0];
+        if (!hit) continue;
+        const id = s.walkTriangleIds[hit.faceIndex],
+          vertex = s.walkBuildingIndex.array[hit.faceIndex * 3],
+          range = s.buildingRanges[id];
+        return {
+          id: s.data.buildings[id].id,
+          correct: vertex >= range[0] / 3 && vertex < range[1] / 3,
+          x: rect.x + (x * 0.5 + 0.5) * rect.width,
+          y: rect.y + (-y * 0.5 + 0.5) * rect.height,
+        };
+      }
+    return null;
+  });
+  expect(target).not.toBeNull();
+  expect(target.correct).toBe(true);
+  await page.mouse.click(target.x, target.y);
+  await expect(page.locator("#record-subtitle")).toContainText(target.id);
+  await page.locator("#close-inspector").click();
+  await page.locator("#mobile-open").click();
+  await page.locator("#layer-buildings").uncheck();
+  await page.locator("#layer-streets").uncheck();
+  expect(
+    await page.evaluate(() =>
+      openArlington.scene.walkDetail.group.children
+        .filter((m) => ["buildings", "streets"].includes(m.userData.layer))
+        .every((m) => !m.visible),
+    ),
+  ).toBe(true);
+  await page.locator("#layer-buildings").check();
+  await page.locator("#layer-streets").check();
+  expect(
+    await page.evaluate(() =>
+      openArlington.scene.walkDetail.group.children.every((m) => m.visible),
+    ),
+  ).toBe(true);
   expect(errors).toEqual([]);
 });

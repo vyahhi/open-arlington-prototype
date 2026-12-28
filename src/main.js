@@ -108,6 +108,7 @@ function selectRecord(kind, index, { fly = false } = {}) {
       ["Mapped roof area", feet(record.area_sqft) + " sq ft"],
       ["Recorded year built", parcel?.years?.join(", ") || "Not recorded"],
       ["Height source", "USGS lidar · 2021"],
+      ["Roof model", record.roof ? "LiDAR-fitted gable" : "Simplified mass"],
       [
         "Roof / ground points",
         feet(record.roof_points) + " / " + feet(record.ground_points),
@@ -116,7 +117,7 @@ function selectRecord(kind, index, { fly = false } = {}) {
     note =
       record.height_ft === null
         ? "Insufficient or conflicting lidar data. This structure is drawn as a flat outline; no height is invented."
-        : `Approximate class-6 roof p99 minus class-2 ground-ring median. Flat roof shape is illustrative. The ground surface is smoothed for display; this is not a survey.`;
+        : `Approximate class-6 roof p99 minus class-2 ground-ring median. ${record.roof ? `Simple gable fitted to 2021 roof returns; held-out p90 residual ${feet(record.roof.held_out_p90_ft, 1)} ft against the same LiDAR acquisition, not independent accuracy.` : "Flat roof shape is illustrative."} Facades are illustrative. The ground surface is smoothed for display; this is not a survey.`;
     if (record.overlaps.length > 1)
       note += " This outline overlaps more than one parcel.";
   } else {
@@ -210,6 +211,8 @@ document.addEventListener("click", (event) => {
 function setMode(mode) {
   if (!scene) return;
   scene.setMode(mode);
+  document.body.classList.toggle("walking", mode === "walk");
+  $("sidebar").classList.remove("open");
   $("atlas-mode").classList.toggle("active", mode === "atlas");
   $("walk-mode").classList.toggle("active", mode === "walk");
   $("walk-help").hidden = mode !== "walk";
@@ -237,14 +240,15 @@ for (const layer of ["buildings", "parcels", "streets", "parks", "canopy"])
     if (scene?.layers[layer])
       scene.layers[layer].visible = event.target.checked;
     if (scene) scene.dirty = true;
-    if (layer === "buildings" && scene?.windows)
-      scene.windows.visible = event.target.checked;
+    scene?.walkDetail.layers();
+    if (scene?.mode === "walk") scene.renderer.shadowMap.needsUpdate = true;
   });
 $("color-by").addEventListener("change", (event) =>
   scene?.recolor(event.target.value),
 );
 $("zoom-in").addEventListener("click", () => {
   if (!scene) return;
+  scene.dirty = true;
   if (scene.mode === "walk") {
     scene.camera.fov = Math.max(25, scene.camera.fov - 5);
     scene.camera.updateProjectionMatrix();
@@ -256,6 +260,7 @@ $("zoom-in").addEventListener("click", () => {
 });
 $("zoom-out").addEventListener("click", () => {
   if (!scene) return;
+  scene.dirty = true;
   if (scene.mode === "walk") {
     scene.camera.fov = Math.min(80, scene.camera.fov + 5);
     scene.camera.updateProjectionMatrix();

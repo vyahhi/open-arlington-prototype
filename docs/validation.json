@@ -12,5 +12,6 @@
   "terrain_reference_median_abs_ft": 0.3911968444202554,
   "terrain_reference_max_abs_ft": 3.7108170473793036,
   "canopy_peaks": 18555,
+  "lidar_fitted_simple_gables": 1004,
   "independent_field_or_plan_roof_validation": false
 }
